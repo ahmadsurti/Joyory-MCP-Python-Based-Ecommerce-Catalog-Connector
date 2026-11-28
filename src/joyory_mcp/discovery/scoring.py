@@ -3,43 +3,107 @@ Score and rank API candidate requests to find the best Joyory product endpoints.
 """
 
 from __future__ import annotations
-import re
-from typing import Any
-from joyory_mcp.normalize import looks_like_product, extract_products_from_response
 
+from typing import Any
+
+from joyory_mcp.normalize import extract_products_from_response, looks_like_product
 
 # URL keywords that increase/decrease usefulness score
 POSITIVE_URL_KEYWORDS = [
-    "search", "product", "products", "catalog", "catalogue",
-    "category", "categories", "item", "items", "listing",
-    "browse", "shop", "inventory",
+    "search",
+    "product",
+    "products",
+    "catalog",
+    "catalogue",
+    "category",
+    "categories",
+    "item",
+    "items",
+    "listing",
+    "browse",
+    "shop",
+    "inventory",
 ]
 
 NEGATIVE_URL_KEYWORDS = [
-    "analytics", "telemetry", "tracking", "track", "pixel",
-    "ads", "gtm", "ga4", "facebook", "hotjar", "clarity",
-    "auth", "login", "register", "account", "session", "token",
-    "font", "css", "js", "webpack", "bundle", "chunk",
-    "recommend", "suggest", "autocomplete",  # lower score (not product detail)
+    "analytics",
+    "telemetry",
+    "tracking",
+    "track",
+    "pixel",
+    "ads",
+    "gtm",
+    "ga4",
+    "facebook",
+    "hotjar",
+    "clarity",
+    "auth",
+    "login",
+    "register",
+    "account",
+    "session",
+    "token",
+    "font",
+    "css",
+    "js",
+    "webpack",
+    "bundle",
+    "chunk",
+    "recommend",
+    "suggest",
+    "autocomplete",  # lower score (not product detail)
 ]
 
 PRODUCT_FIELDS = {
-    "id", "productId", "product_id", "sku",
-    "name", "title", "productName", "product_name",
-    "price", "salePrice", "sale_price", "mrp", "sellingPrice",
-    "brand", "brandName", "brand_name",
-    "image", "imageUrl", "image_url", "images", "thumbnail",
-    "slug", "handle", "url", "permalink",
-    "stock", "inStock", "in_stock", "availability",
-    "rating", "ratings",
-    "category", "categoryName",
+    "id",
+    "productId",
+    "product_id",
+    "sku",
+    "name",
+    "title",
+    "productName",
+    "product_name",
+    "price",
+    "salePrice",
+    "sale_price",
+    "mrp",
+    "sellingPrice",
+    "brand",
+    "brandName",
+    "brand_name",
+    "image",
+    "imageUrl",
+    "image_url",
+    "images",
+    "thumbnail",
+    "slug",
+    "handle",
+    "url",
+    "permalink",
+    "stock",
+    "inStock",
+    "in_stock",
+    "availability",
+    "rating",
+    "ratings",
+    "category",
+    "categoryName",
     "description",
 }
 
 COLLECTION_FIELDS = {
-    "products", "items", "results", "data", "productsData",
-    "content", "hits", "records", "list", "productList",
-    "edges", "nodes",
+    "products",
+    "items",
+    "results",
+    "data",
+    "productsData",
+    "content",
+    "hits",
+    "records",
+    "list",
+    "productList",
+    "edges",
+    "nodes",
 }
 
 
@@ -142,7 +206,16 @@ def detect_product_count(body: Any) -> int:
 
 def infer_query_params(url: str, params: dict) -> dict:
     """Try to identify which query param is the search query."""
-    query_param_names = ["q", "query", "search", "keyword", "term", "s", "searchTerm", "search_query"]
+    query_param_names = [
+        "q",
+        "query",
+        "search",
+        "keyword",
+        "term",
+        "s",
+        "searchTerm",
+        "search_query",
+    ]
     found = {}
     for name in query_param_names:
         if name in params:

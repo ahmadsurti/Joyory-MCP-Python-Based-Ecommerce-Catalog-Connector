@@ -17,6 +17,7 @@ env/
 *.sublime-workspace
 .mypy_cache/
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 artifacts/discovery/json_responses/*.json

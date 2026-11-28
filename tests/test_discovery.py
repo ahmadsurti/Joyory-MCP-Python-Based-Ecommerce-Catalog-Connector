@@ -1,15 +1,10 @@
 """Tests for the discovery scoring module."""
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-
-import pytest
 from joyory_mcp.discovery.scoring import (
-    score_candidate,
-    rank_candidates,
     classify_endpoint,
     infer_query_params,
+    rank_candidates,
+    score_candidate,
 )
 
 
@@ -29,6 +24,7 @@ def _make_candidate(**kwargs):
 
 # ── score_candidate ───────────────────────────────────────────────────────────
 
+
 def test_score_high_for_json_search_with_products():
     c = _make_candidate(
         url="https://joyory.com/api/search?q=lipstick",
@@ -38,7 +34,7 @@ def test_score_high_for_json_search_with_products():
                 {"id": "1", "name": "A", "price": 100, "brand": "X", "imageUrl": "http://x"},
                 {"id": "2", "name": "B", "price": 200, "brand": "Y", "imageUrl": "http://y"},
             ]
-        }
+        },
     )
     score = score_candidate(c)
     assert score >= 50
@@ -72,7 +68,7 @@ def test_score_medium_for_category():
             "items": [
                 {"id": "1", "name": "Foundation", "price": 499, "brand": "Lakme"},
             ]
-        }
+        },
     )
     score = score_candidate(c)
     assert score >= 30
@@ -83,11 +79,13 @@ def test_score_single_product_detail():
         url="https://joyory.com/api/product/12345",
         trigger="product",
         response_body={
-            "id": "12345", "name": "Serum",
-            "price": 699, "brand": "Dot & Key",
+            "id": "12345",
+            "name": "Serum",
+            "price": 699,
+            "brand": "Dot & Key",
             "description": "Vitamin C serum",
             "imageUrl": "https://joyory.com/img.jpg",
-        }
+        },
     )
     score = score_candidate(c)
     assert score >= 40
@@ -95,13 +93,14 @@ def test_score_single_product_detail():
 
 # ── rank_candidates ───────────────────────────────────────────────────────────
 
+
 def test_rank_candidates_sorted():
     candidates = [
         _make_candidate(url="https://joyory.com/gtm.js", content_type="text/javascript"),
         _make_candidate(
             url="https://joyory.com/api/search",
             trigger="search",
-            response_body={"products": [{"id": "1", "name": "A", "price": 100, "brand": "B"}]}
+            response_body={"products": [{"id": "1", "name": "A", "price": 100, "brand": "B"}]},
         ),
     ]
     ranked = rank_candidates(candidates)
@@ -116,6 +115,7 @@ def test_rank_returns_scores():
 
 
 # ── classify_endpoint ─────────────────────────────────────────────────────────
+
 
 def test_classify_search_by_trigger():
     c = _make_candidate(trigger="search", url="https://joyory.com/api/results")
@@ -138,6 +138,7 @@ def test_classify_category_url():
 
 
 # ── infer_query_params ────────────────────────────────────────────────────────
+
 
 def test_infer_q_param():
     params = {"q": "lipstick", "limit": "10"}

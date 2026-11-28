@@ -1,203 +1,249 @@
-"""Tests for search_products and get_product_details tools."""
+"""Behaviour of the six MCP tools, with a fake Joyory client."""
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+from __future__ import annotations
 
-import pytest
-from unittest.mock import AsyncMock, MagicMock
-from joyory_mcp.models import ProductSummary, ProductDetail
-from joyory_mcp.tools.search import search_products
-from joyory_mcp.tools.details import get_product_details
-from joyory_mcp.errors import (
-    JoyoryNoResultsError,
-    JoyoryProductNotFoundError,
-    JoyoryUnavailableError,
-    JoyoryTimeoutError,
-)
-from joyory_mcp.cache import TTLCache
+from joyory_mcp import tools
+from joyory_mcp.errors import JoyoryNotFoundError, JoyoryTimeoutError, JoyoryUnavailableError
+from tests.conftest import make_detail, make_product, page
+
+# ── search_products ──────────────────────────────────────────────────────────
 
 
-def _make_mock_adapter(search_result=None, detail_result=None, search_error=None, detail_error=None):
-    adapter = MagicMock()
-
-    if search_error is not None:
-        adapter.search = AsyncMock(side_effect=search_error)
-    else:
-        adapter.search = AsyncMock(return_value=search_result if search_result is not None else [])
-
-    if detail_error is not None:
-        adapter.get_detail = AsyncMock(side_effect=detail_error)
-    else:
-        adapter.get_detail = AsyncMock(return_value=detail_result)
-
-    return adapter
-
-
-def _make_product(id="p1", name="Test Product", price=299.0, brand="Brand"):
-    return ProductSummary(
-        id=id, name=name, price=price, brand=brand,
-        currency="INR", in_stock=True,
+async def test_search_returns_ranked_results(fake_client):
+    fake_client.search.return_value = page(
+        make_product("1", "Matte Lip Balm"), make_product("2", "Matte Lipstick Red")
     )
+    out = await tools.search_products(fake_client, "matte lipstick")
+    assert out["count"] == 2
+    assert out["results"][0]["id"] == "2"  # exact name match ranks first
+    assert out["results"][0]["match"] == "exact"
 
 
-def _make_detail(id="p1", name="Test Product"):
-    return ProductDetail(
-        id=id, name=name, price=299.0, brand="Brand",
-        currency="INR", description="A test product.",
-        ingredients=["Water", "Aloe"],
-        in_stock=True,
+async def test_search_result_is_compact(fake_client):
+    fake_client.search.return_value = page(make_product(image_url="https://x/img.jpg"))
+    product = (await tools.search_products(fake_client, "test"))["results"][0]
+    for field in ("description", "ingredients", "how_to_use", "image_url"):
+        assert field not in product
+
+
+async def test_search_include_images(fake_client):
+    fake_client.search.return_value = page(make_product(image_url="https://x/img.jpg"))
+    out = await tools.search_products(fake_client, "test", include_images=True)
+    assert out["results"][0]["image_url"] == "https://x/img.jpg"
+
+
+async def test_search_filters_client_side(fake_client):
+    """Joyory ignores some filters, so the tool must apply them itself."""
+    fake_client.search.return_value = page(
+        make_product("1", "Cheap", price=200, brand="DOT & KEY"),
+        make_product("2", "Pricey", price=2000, brand="DOT & KEY"),
+        make_product("3", "Other brand", price=150, brand="Lakme"),
     )
+    out = await tools.search_products(fake_client, "", max_price=500, brand="Dot & Key")
+    assert [r["id"] for r in out["results"]] == ["1"]
 
 
-# ── search_products ───────────────────────────────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_search_returns_results():
-    products = [_make_product("1", "Lipstick A"), _make_product("2", "Lipstick B")]
-    adapter = _make_mock_adapter(search_result=products)
-    result = await search_products("lipstick", limit=10, adapter=adapter)
-    assert result["count"] == 2
-    assert result["query"] == "lipstick"
-    assert len(result["results"]) == 2
+async def test_search_category_matches_parent_slug(fake_client):
+    fake_client.search.return_value = page(
+        make_product("1", category_slug="skin-sun-care-sunscreen"),
+        make_product("2", category_slug="makeup-lips"),
+    )
+    out = await tools.search_products(fake_client, "", category="skin-sun-care")
+    assert [r["id"] for r in out["results"]] == ["1"]
 
 
-@pytest.mark.asyncio
-async def test_search_no_results():
-    adapter = _make_mock_adapter(search_error=JoyoryNoResultsError("xyz"))
-    result = await search_products("xyz", limit=3, adapter=adapter)
-    assert result["count"] == 0
-    assert "message" in result or "error" not in result or result.get("results") == []
+async def test_search_sort_by_price(fake_client):
+    fake_client.search.return_value = page(
+        make_product("a", price=500), make_product("b", price=None), make_product("c", price=100)
+    )
+    out = await tools.search_products(fake_client, "x", sort="price_asc")
+    assert [r["id"] for r in out["results"]] == ["c", "a", "b"]  # unknown price last
 
 
-@pytest.mark.asyncio
-async def test_search_joyory_unavailable():
-    from joyory_mcp.cache import get_cache
-    get_cache().clear()
-    adapter = _make_mock_adapter(search_error=JoyoryUnavailableError("down"))
-    result = await search_products("lipstick_unavail_test", limit=3, adapter=adapter)
-    assert "error" in result
-    assert "unavailable" in result["error"].lower() or "Joyory" in result["error"]
+async def test_search_paging_reuses_one_fetch(fake_client):
+    fake_client.search.return_value = page(*[make_product(str(i)) for i in range(25)])
+    first = await tools.search_products(fake_client, "x", limit=10)
+    second = await tools.search_products(fake_client, "x", limit=10, offset=10)
+    assert first["has_more"] is True
+    assert {r["id"] for r in first["results"]}.isdisjoint(r["id"] for r in second["results"])
+    assert fake_client.search.call_count == 1
 
 
-@pytest.mark.asyncio
-async def test_search_timeout():
-    from joyory_mcp.cache import get_cache
-    get_cache().clear()
-    adapter = _make_mock_adapter(search_error=JoyoryTimeoutError())
-    result = await search_products("lipstick_timeout_test", limit=3, adapter=adapter)
-    assert "error" in result
+async def test_search_has_more_when_upstream_has_more(fake_client):
+    fake_client.search.return_value = page(make_product("1"), more=True)
+    out = await tools.search_products(fake_client, "x", limit=10)
+    assert out["has_more"] is True
 
 
-@pytest.mark.asyncio
-async def test_search_limit_clamped():
-    """Limit > MAX_RESULTS should be clamped."""
-    products = [_make_product(str(i)) for i in range(5)]
-    adapter = _make_mock_adapter(search_result=products)
-    from joyory_mcp import config as cfg
-    result = await search_products("test", limit=999, adapter=adapter)
-    # The call should succeed and clamp to MAX_RESULTS
-    assert result.get("count", 0) >= 0
-    call_limit = adapter.search.call_args[1].get("limit") or adapter.search.call_args[0][1]
-    assert call_limit <= cfg.MAX_RESULTS
+async def test_search_limit_is_clamped(fake_client):
+    await tools.search_products(fake_client, "x", limit=999)
+    assert fake_client.search.call_args.kwargs["limit"] <= 100
 
 
-@pytest.mark.asyncio
-async def test_search_price_filter():
-    """Client-side max_price filter when adapter doesn't support it."""
-    products = [
-        _make_product("1", "Cheap", price=200),
-        _make_product("2", "Expensive", price=2000),
+async def test_search_no_results_gives_hint(fake_client):
+    out = await tools.search_products(fake_client, "xyz")
+    assert out["count"] == 0
+    assert "get_catalog_overview" in out["hint"]
+
+
+async def test_search_errors_are_friendly(fake_client):
+    fake_client.search.side_effect = JoyoryUnavailableError("secret internal detail")
+    out = await tools.search_products(fake_client, "x")
+    assert "unavailable" in out["error"].lower()
+    assert "secret" not in out["error"]
+
+
+async def test_search_unexpected_error_does_not_leak(fake_client):
+    fake_client.search.side_effect = RuntimeError("boom at /internal/path")
+    out = await tools.search_products(fake_client, "x")
+    assert out["results"] == []
+    assert "boom" not in out["error"]
+
+
+# ── get_product_details ──────────────────────────────────────────────────────
+
+
+async def test_details_shape_is_consistent(fake_client):
+    one = await tools.get_product_details(fake_client, "p1")
+    assert one["count"] == 1
+    assert one["products"][0]["id"] == "p1"
+    assert "variant_information" not in one["products"][0]  # no duplicated variants
+
+
+async def test_details_dedupes_and_caps(fake_client):
+    fake_client.get_product.side_effect = lambda pid: make_detail(pid)
+    out = await tools.get_product_details(fake_client, ["a", "a", "b", "c", "d", "e", "f"])
+    assert [p["id"] for p in out["products"]] == ["a", "b", "c", "d", "e"]
+    assert "warning" in out
+
+
+async def test_details_not_found_and_errors(fake_client):
+    fake_client.get_product.side_effect = [JoyoryNotFoundError("bad"), JoyoryTimeoutError()]
+    out = await tools.get_product_details(fake_client, ["bad", "slow"])
+    assert "not found" in out["products"][0]["error"]
+    assert "timed out" in out["products"][1]["error"]
+
+
+async def test_details_requires_ids(fake_client):
+    assert "error" in await tools.get_product_details(fake_client, [])
+    assert "error" in await tools.get_product_details(fake_client, ["  "])
+
+
+async def test_details_are_cached(fake_client):
+    await tools.get_product_details(fake_client, ["p1"])
+    await tools.get_product_details(fake_client, ["p1"])
+    assert fake_client.get_product.call_count == 1
+
+
+# ── get_catalog_overview ─────────────────────────────────────────────────────
+
+
+async def test_catalog_flattens_tree_and_sorts_brands(fake_client):
+    fake_client.get_category_tree.return_value = [
+        {"name": "Skin", "slug": "skin", "subCategories": [{"name": "Sun", "slug": "skin-sun"}]}
     ]
-    adapter = _make_mock_adapter(search_result=products)
-    # The tool uses client-side filter after search; pass max_price in tool call
-    # But actual filtering is done by adapter.search with max_price arg
-    result = await search_products("lipstick", limit=10, max_price=500, adapter=adapter)
-    # Adapter was called with max_price=500
-    adapter.search.assert_called_once()
-    call_kwargs = adapter.search.call_args[1]
-    assert call_kwargs.get("max_price") == 500
+    fake_client.get_brands.return_value = [
+        {"name": "Small", "slug": "small", "count": 2},
+        {"name": "Big", "slug": "big", "count": 40},
+    ]
+    out = await tools.get_catalog_overview(fake_client)
+    assert [c["slug"] for c in out["categories"]] == ["skin", "skin-sun"]
+    assert out["categories"][0]["subcategory_count"] == 1
+    assert [b["slug"] for b in out["brands"]] == ["big", "small"]
 
 
-@pytest.mark.asyncio
-async def test_search_no_adapter():
-    result = await search_products("test", limit=3, adapter=None)
-    assert "error" in result
+async def test_catalog_partial_failure_is_reported_and_not_cached(fake_client):
+    fake_client.get_category_tree.side_effect = JoyoryUnavailableError()
+    fake_client.get_brands.return_value = [{"name": "Big", "slug": "big", "count": 1}]
+    out = await tools.get_catalog_overview(fake_client)
+    assert out["status"] == "ok" and out["partial_errors"]
+    await tools.get_catalog_overview(fake_client)
+    assert fake_client.get_brands.call_count == 2
 
 
-@pytest.mark.asyncio
-async def test_search_caching():
-    """Second call with same params should hit cache."""
-    from joyory_mcp.cache import get_cache
-    cache = get_cache()
-    cache.clear()
-
-    products = [_make_product("1", "Lipstick")]
-    adapter = _make_mock_adapter(search_result=products)
-
-    await search_products("lipstick", limit=3, adapter=adapter)
-    await search_products("lipstick", limit=3, adapter=adapter)
-
-    # Adapter should only be called once (second is from cache)
-    assert adapter.search.call_count == 1
-    cache.clear()
+async def test_catalog_total_failure(fake_client):
+    fake_client.get_category_tree.side_effect = JoyoryUnavailableError()
+    fake_client.get_brands.side_effect = JoyoryUnavailableError()
+    assert (await tools.get_catalog_overview(fake_client))["status"] == "error"
 
 
-# ── get_product_details ───────────────────────────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_detail_returns_data():
-    detail = _make_detail("p1", "Vitamin C Serum")
-    adapter = _make_mock_adapter(detail_result=detail)
-    result = await get_product_details("p1", adapter=adapter)
-    assert result["id"] == "p1"
-    assert result["name"] == "Vitamin C Serum"
+# ── get_reviews ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_detail_not_found():
-    adapter = _make_mock_adapter(detail_error=JoyoryProductNotFoundError("bad_id"))
-    result = await get_product_details("bad_id", adapter=adapter)
-    assert "error" in result
-    assert "bad_id" in result["error"]
+async def test_reviews_ok(fake_client):
+    fake_client.get_reviews.return_value = {
+        "total": 1,
+        "avgRating": 4.5,
+        "reviews": [{"rating": 5, "comment": "Love it", "userName": "A", "verifiedPurchase": True}],
+    }
+    out = await tools.get_reviews(fake_client, "p1")
+    assert out["status"] == "ok"
+    assert out["avg_rating"] == 4.5
+    assert out["reviews"][0]["body"] == "Love it"
 
 
-@pytest.mark.asyncio
-async def test_detail_unavailable():
-    from joyory_mcp.cache import get_cache
-    get_cache().clear()
-    adapter = _make_mock_adapter(detail_error=JoyoryUnavailableError("down"))
-    result = await get_product_details("p1_unavail_test", adapter=adapter)
-    assert "error" in result
+async def test_reviews_none_or_404(fake_client):
+    assert (await tools.get_reviews(fake_client, "p1"))["status"] == "no_reviews"
+    fake_client.get_reviews.side_effect = JoyoryNotFoundError("p2")
+    assert (await tools.get_reviews(fake_client, "p2"))["status"] == "no_reviews"
 
 
-@pytest.mark.asyncio
-async def test_detail_empty_id():
-    adapter = _make_mock_adapter()
-    result = await get_product_details("", adapter=adapter)
-    assert "error" in result
+async def test_reviews_limit_clamped(fake_client):
+    await tools.get_reviews(fake_client, "p1", limit=500)
+    assert fake_client.get_reviews.call_args.args == ("p1", 20)
 
 
-@pytest.mark.asyncio
-async def test_detail_no_adapter():
-    from joyory_mcp.cache import get_cache
-    get_cache().clear()
-    result = await get_product_details("p1_no_adapter_test", adapter=None)
-    assert "error" in result
+# ── get_offers ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_detail_caching():
-    """Second call with same ID should hit cache."""
-    from joyory_mcp.cache import get_cache
-    cache = get_cache()
-    cache.clear()
+async def test_offers_parse_code_and_skip_expired(fake_client):
+    fake_client.get_active_promotions.return_value = [
+        {
+            "title": "BOGO",
+            "description": "Buy 1 get 1. Use code glow",
+            "type": "bogo",
+            "promoMeta": {"brands": [{"name": "Aqualogica", "slug": "aqualogica"}]},
+            "countdown": {"days": 3},
+        },
+        {"title": "Old", "countdown": {"days": -1}},
+    ]
+    out = await tools.get_offers(fake_client)
+    assert out["count"] == 1
+    assert out["offers"][0]["code"] == "GLOW"
+    assert out["offers"][0]["brand_slug"] == "aqualogica"
 
-    detail = _make_detail("p1", "Serum")
-    adapter = _make_mock_adapter(detail_result=detail)
 
-    await get_product_details("p1", adapter=adapter)
-    await get_product_details("p1", adapter=adapter)
+async def test_offers_flags_contradicting_percentages(fake_client):
+    fake_client.get_active_promotions.return_value = [
+        {"title": "Sale", "description": "Flat 15% off", "discountPercent": 5}
+    ]
+    assert "warning" in (await tools.get_offers(fake_client))["offers"][0]
 
-    assert adapter.get_detail.call_count == 1
-    cache.clear()
+
+async def test_offers_failure_is_explicit(fake_client):
+    fake_client.get_active_promotions.side_effect = JoyoryUnavailableError()
+    out = await tools.get_offers(fake_client)
+    assert out["status"] == "error"
+    assert "not 'no offers'" in out["error"]
+
+
+# ── get_similar_products ─────────────────────────────────────────────────────
+
+
+async def test_similar_cheaper_and_excludes_source(fake_client):
+    fake_client.get_product.return_value = make_detail(
+        "src", "Vitamin C Face Serum", price=500, category_slug="skin-serum"
+    )
+    fake_client.search.return_value = page(
+        make_product("src", "Vitamin C Face Serum", price=500),
+        make_product("a", "Vitamin C Serum", price=300),
+        make_product("b", "Vitamin C Serum Max", price=900),
+    )
+    out = await tools.get_similar_products(fake_client, "src", cheaper=True)
+    assert [r["id"] for r in out["results"]] == ["a"]
+    assert fake_client.search.call_args.kwargs["category"] == "skin-serum"
+
+
+async def test_similar_not_found(fake_client):
+    fake_client.get_product.side_effect = JoyoryNotFoundError("nope")
+    assert "not found" in (await tools.get_similar_products(fake_client, "nope"))["error"]

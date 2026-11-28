@@ -1,14 +1,23 @@
-"""Simple in-memory TTL cache."""
+"""Small in-memory TTL cache with a size cap.
+
+Good enough for a single-process server. Anything multi-instance would need Redis,
+but on serverless each warm instance simply keeps its own cache.
+"""
 
 from __future__ import annotations
+
 import time
+from collections import OrderedDict
 from typing import Any
+
+from joyory_mcp import config
 
 
 class TTLCache:
-    def __init__(self, ttl_seconds: int = 600) -> None:
+    def __init__(self, ttl_seconds: int = 600, max_entries: int = 1000) -> None:
         self._ttl = ttl_seconds
-        self._store: dict[str, tuple[Any, float]] = {}
+        self._max = max_entries
+        self._store: OrderedDict[str, tuple[Any, float]] = OrderedDict()
 
     def get(self, key: str) -> Any | None:
         entry = self._store.get(key)
@@ -18,57 +27,25 @@ class TTLCache:
         if time.monotonic() > expires_at:
             del self._store[key]
             return None
+        self._store.move_to_end(key)  # mark as recently used
         return value
 
     def set(self, key: str, value: Any) -> None:
         self._store[key] = (value, time.monotonic() + self._ttl)
+        self._store.move_to_end(key)
+        while len(self._store) > self._max:
+            self._store.popitem(last=False)  # evict least recently used
 
     def delete(self, key: str) -> None:
         self._store.pop(key, None)
 
     def clear(self) -> None:
-        """Purge all cached entries. Used by tests and admin resets."""
         self._store.clear()
 
     def size(self) -> int:
         now = time.monotonic()
-        return sum(1 for _, (_, exp) in self._store.items() if exp > now)
-
-    @staticmethod
-    def search_key(
-        query: str,
-        limit: int = 10,
-        *args,
-        offset: int = 0,
-        min_price: float | None = None,
-        max_price: float | None = None,
-        brand: str | None = None,
-        category: str | None = None,
-        in_stock_only: bool = False,
-        sort: str = "relevance",
-        **kwargs,
-    ) -> str:
-        if len(args) == 2:
-            max_price, brand = args
-        elif len(args) == 7:
-            offset, min_price, max_price, brand, category, in_stock_only, sort = args
-        return (
-            f"search:{query.lower().strip()}:{limit}:{offset}:"
-            f"{min_price}:{max_price}:{(brand or '').lower()}:"
-            f"{category}:{in_stock_only}:{sort}"
-        )
-
-    @staticmethod
-    def detail_key(product_id: str) -> str:
-        return f"detail:{product_id}"
+        return sum(1 for _, expires_at in self._store.values() if expires_at > now)
 
 
-_cache: TTLCache | None = None
-
-
-def get_cache() -> TTLCache:
-    global _cache
-    if _cache is None:
-        from joyory_mcp.config import CACHE_TTL_SECONDS
-        _cache = TTLCache(ttl_seconds=CACHE_TTL_SECONDS)
-    return _cache
+cache = TTLCache(ttl_seconds=config.CACHE_TTL_SECONDS)
+"""Process-wide cache shared by all tools."""

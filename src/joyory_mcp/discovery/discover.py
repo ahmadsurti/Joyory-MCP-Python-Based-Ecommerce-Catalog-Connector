@@ -6,27 +6,26 @@ scores them, and writes config/joyory_source.json.
 """
 
 from __future__ import annotations
-import asyncio
+
+import contextlib
 import json
 import logging
 import re
-import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urlparse
 
+from joyory_mcp import config
 from joyory_mcp.discovery.scoring import (
-    rank_candidates,
+    classify_endpoint,
     detect_product_count,
     infer_query_params,
-    classify_endpoint,
+    rank_candidates,
 )
-from joyory_mcp import config as cfg
 
 log = logging.getLogger(__name__)
 
-BASE_URL = cfg.BASE_URL
+BASE_URL = config.STOREFRONT_URL
 ARTIFACT_DIR = Path("artifacts/discovery")
 JSON_DIR = ARTIFACT_DIR / "json_responses"
 SCREENSHOT_DIR = ARTIFACT_DIR / "screenshots"
@@ -73,13 +72,14 @@ async def run_discovery(headless: bool = True) -> dict:
 
         def make_response_handler(trigger_name: str):
             async def handler(response):
-                try:
+                with contextlib.suppress(Exception):
                     await _capture_response(
-                        response, trigger_name,
-                        candidates_from_page, network_log,
+                        response,
+                        trigger_name,
+                        candidates_from_page,
+                        network_log,
                     )
-                except Exception:
-                    pass
+
             return handler
 
         page.on("response", make_response_handler("pageload"))
@@ -123,8 +123,8 @@ async def run_discovery(headless: bool = True) -> dict:
                     'input[placeholder*="Search" i]',
                     'input[name="search"]',
                     'input[name="q"]',
-                    '#search',
-                    '.search-input',
+                    "#search",
+                    ".search-input",
                     '[data-testid*="search" i]',
                     'input[type="text"]',
                 ]
@@ -151,14 +151,18 @@ async def run_discovery(headless: bool = True) -> dict:
                         f"{BASE_URL}/search/{query.replace(' ', '+')}",
                     ]:
                         try:
-                            await page.goto(search_url, timeout=15000, wait_until="domcontentloaded")
+                            await page.goto(
+                                search_url, timeout=15000, wait_until="domcontentloaded"
+                            )
                             await page.wait_for_timeout(3000)
                             if candidates_from_page:
                                 break
                         except Exception:
                             continue
 
-                await page.screenshot(path=str(SCREENSHOT_DIR / f"03_search_{qi}_{query.replace(' ', '_')}.png"))
+                await page.screenshot(
+                    path=str(SCREENSHOT_DIR / f"03_search_{qi}_{query.replace(' ', '_')}.png")
+                )
 
             except Exception as e:
                 log.warning(f"Search error for '{query}': {e}")
@@ -186,7 +190,9 @@ async def run_discovery(headless: bool = True) -> dict:
                         href = await el.get_attribute("href")
                         if href:
                             product_url = href if href.startswith("http") else BASE_URL + href
-                            await page.goto(product_url, timeout=15000, wait_until="domcontentloaded")
+                            await page.goto(
+                                product_url, timeout=15000, wait_until="domcontentloaded"
+                            )
                             await page.wait_for_timeout(3000)
                             await page.screenshot(path=str(SCREENSHOT_DIR / "04_product.png"))
                             clicked = True
@@ -217,10 +223,8 @@ async def run_discovery(headless: bool = True) -> dict:
         body = c.get("response_body")
         if body:
             fname = JSON_DIR / f"candidate_{i:02d}_{c['score']}.json"
-            try:
+            with contextlib.suppress(Exception):
                 fname.write_text(json.dumps(body, indent=2, ensure_ascii=False), encoding="utf-8")
-            except Exception:
-                pass
 
     # ── Build source config ───────────────────────────────────────────────────
     source_config = _build_source_config(ranked)
@@ -240,14 +244,35 @@ async def _capture_response(
     content_type = response.headers.get("content-type", "")
 
     # Skip obvious non-data requests
-    skip_extensions = (".css", ".js", ".woff", ".woff2", ".ttf", ".png", ".jpg",
-                       ".jpeg", ".gif", ".svg", ".ico", ".map", ".webp")
+    skip_extensions = (
+        ".css",
+        ".js",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".svg",
+        ".ico",
+        ".map",
+        ".webp",
+    )
     url_lower = url.lower()
     if any(url_lower.endswith(ext) or f"{ext}?" in url_lower for ext in skip_extensions):
         return
 
-    skip_keywords = ["analytics", "telemetry", "/gtm", "googletagmanager",
-                     "facebook.com", "hotjar", "clarity.ms", "doubleclick"]
+    skip_keywords = [
+        "analytics",
+        "telemetry",
+        "/gtm",
+        "googletagmanager",
+        "facebook.com",
+        "hotjar",
+        "clarity.ms",
+        "doubleclick",
+    ]
     if any(k in url_lower for k in skip_keywords):
         return
 
@@ -272,7 +297,9 @@ async def _capture_response(
     network_log.append(log_entry)
 
     # Only add to candidates if potentially useful
-    if "json" in content_type or any(k in url_lower for k in ["api", "product", "search", "catalog"]):
+    if "json" in content_type or any(
+        k in url_lower for k in ["api", "product", "search", "catalog"]
+    ):
         # Extract query params
         parsed = urlparse(url)
         params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
@@ -305,16 +332,18 @@ def _save_candidates(ranked: list) -> None:
     for c in ranked:
         body = c.get("response_body")
         product_count = detect_product_count(body) if body else 0
-        slim.append({
-            "url": c["url"],
-            "method": c["method"],
-            "status": c["status"],
-            "trigger": c["trigger"],
-            "score": c["score"],
-            "product_count": product_count,
-            "content_type": c.get("content_type", ""),
-            "params": c.get("params", {}),
-        })
+        slim.append(
+            {
+                "url": c["url"],
+                "method": c["method"],
+                "status": c["status"],
+                "trigger": c["trigger"],
+                "score": c["score"],
+                "product_count": product_count,
+                "content_type": c.get("content_type", ""),
+                "params": c.get("params", {}),
+            }
+        )
     path = ARTIFACT_DIR / "api_candidates.json"
     path.write_text(json.dumps(slim, indent=2, ensure_ascii=False), encoding="utf-8")
     log.info(f"Candidates saved: {path}")
@@ -322,7 +351,6 @@ def _save_candidates(ranked: list) -> None:
 
 def _build_source_config(ranked: list[dict]) -> dict:
     """Build joyory_source.json from the best-ranked candidates."""
-    from joyory_mcp.normalize import extract_products_from_response
 
     search_candidate = None
     detail_candidate = None
@@ -331,7 +359,7 @@ def _build_source_config(ranked: list[dict]) -> dict:
         if c["score"] < 20:
             continue
         endpoint_type = classify_endpoint(c)
-        body = c.get("response_body")
+        c.get("response_body")
 
         if endpoint_type == "search" and search_candidate is None:
             search_candidate = c
@@ -352,7 +380,7 @@ def _build_source_config(ranked: list[dict]) -> dict:
     config: dict = {
         "base_url": BASE_URL,
         "adapter": "api",
-        "discovered_at": datetime.now(timezone.utc).isoformat(),
+        "discovered_at": datetime.now(UTC).isoformat(),
         "confidence": {
             "search": search_candidate["score"] if search_candidate else 0,
             "product": detail_candidate["score"] if detail_candidate else 0,
@@ -416,10 +444,12 @@ def print_discovery_report(source_config: dict, ranked: list[dict]) -> None:
     console = Console()
 
     console.print()
-    console.print(Panel.fit(
-        "[bold cyan]JOYORY API DISCOVERY[/bold cyan]",
-        border_style="cyan",
-    ))
+    console.print(
+        Panel.fit(
+            "[bold cyan]JOYORY API DISCOVERY[/bold cyan]",
+            border_style="cyan",
+        )
+    )
 
     # Top candidates table
     table = Table(title="Top API Candidates", show_lines=True)
@@ -430,7 +460,6 @@ def print_discovery_report(source_config: dict, ranked: list[dict]) -> None:
     table.add_column("Products", width=9)
     table.add_column("URL", overflow="fold")
 
-    from joyory_mcp.normalize import extract_products_from_response
     for i, c in enumerate(ranked[:10]):
         body = c.get("response_body")
         pc = detect_product_count(body) if body else 0
@@ -454,7 +483,9 @@ def print_discovery_report(source_config: dict, ranked: list[dict]) -> None:
     adapter = source_config.get("adapter", "browser")
 
     console.print(f"\nAdapter:        [bold]{adapter}[/bold]")
-    console.print(f"Search endpoint: {search_cfg.get('method')} {search_cfg.get('_full_url_example', search_cfg.get('url'))}")
+    console.print(
+        f"Search endpoint: {search_cfg.get('method')} {search_cfg.get('_full_url_example', search_cfg.get('url'))}"
+    )
     console.print(f"Search confidence: [bold]{conf.get('search', 0)}/100[/bold]")
     console.print(f"Detail endpoint: {detail_cfg.get('method')} {detail_cfg.get('url_template')}")
     console.print(f"Detail confidence: [bold]{conf.get('product', 0)}/100[/bold]")

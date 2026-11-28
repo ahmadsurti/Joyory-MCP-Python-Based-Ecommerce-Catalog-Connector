@@ -1,18 +1,17 @@
-import sys
-from pathlib import Path
-_ROOT = Path(__file__).resolve().parent.parent
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
+"""The Vercel ASGI entry point, exercised in-process (no network)."""
 
-import pytest
 import httpx
+import pytest
+
 from api.index import app
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 async def client():
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="https://joyory-mcp.vercel.app") as c:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="https://joyory-mcp.vercel.app"
+    ) as c:
         yield c
     await app.close()
 
@@ -100,3 +99,20 @@ async def test_api_prefix_normalization(client):
     assert probe.status_code == 200
     assert probe.json()["auth"] == "none"
 
+
+@pytest.mark.asyncio
+async def test_debug_endpoint_removed(client):
+    """The old /debug route echoed request headers (cookies, auth) publicly."""
+    resp = await client.get("/health?debug=1", headers={"Authorization": "Bearer secret"})
+    assert "secret" not in resp.text
+    resp = await client.get("/debug", headers={"Authorization": "Bearer secret"})
+    assert "secret" not in resp.text
+
+
+def test_resolve_route_recovers_vercel_rewrite():
+    from api.index import resolve_route
+
+    scope = {"path": "/api/index.py", "method": "POST", "query_string": b"route=mcp&x=1"}
+    assert resolve_route(scope) == ("/mcp", b"x=1")
+    no_marker = {"path": "/api/index.py", "method": "POST", "query_string": b""}
+    assert resolve_route(no_marker)[0] == "/mcp"

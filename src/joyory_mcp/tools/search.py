@@ -1,21 +1,27 @@
-"""search_products MCP tool."""
+"""search_products: keyword search with filters, relevance ranking and paging."""
 
 from __future__ import annotations
+
 import logging
 from typing import Literal
-from joyory_mcp.models import SearchResponse
-from joyory_mcp.errors import JoyoryNoResultsError, friendly_message
-from joyory_mcp.cache import get_cache
-from joyory_mcp.normalize import score_relevance
-from joyory_mcp.normalize import _to_brand_slug
-from joyory_mcp import config as cfg
+
+from joyory_mcp import config
+from joyory_mcp.cache import cache
+from joyory_mcp.client import JoyoryClient
+from joyory_mcp.errors import friendly_message
+from joyory_mcp.models import ProductSummary, SearchResponse
+from joyory_mcp.normalize import score_relevance, to_slug
 
 log = logging.getLogger(__name__)
 
-SortOption = Literal["relevance", "price_asc", "price_desc", "rating", "newest"]
+SortOption = Literal["relevance", "price_asc", "price_desc", "rating"]
+
+# Fetch at least this many products so filtering and ranking have material to work with.
+_MIN_FETCH = 30
 
 
 async def search_products(
+    client: JoyoryClient,
     query: str,
     limit: int = 10,
     offset: int = 0,
@@ -26,144 +32,164 @@ async def search_products(
     in_stock_only: bool = False,
     sort: SortOption = "relevance",
     include_images: bool = False,
-    adapter=None,
 ) -> dict:
-    """
-    Search Joyory products. Keyword search — not semantic.
-
-    Args:
-        query:         Free-text search (e.g. 'vitamin C serum', 'spf 50 sunscreen').
-        limit:         Results per page (1–100, default 10).
-        offset:        Skip N results for paging (default 0).
-        min_price:     Minimum price in INR.
-        max_price:     Maximum price in INR.
-        brand:         Case-insensitive brand filter. Use brand slug from get_catalog_overview.
-        category:      Category slug filter. Use slug from get_catalog_overview.
-        in_stock_only: Exclude out-of-stock products.
-        sort:          'relevance' (default) | 'price_asc' | 'price_desc' | 'rating' | 'newest'.
-        include_images: Include image_url in results (default false — saves tokens).
-        adapter:       JoyoryDataSource instance (injected by server).
-    """
-    limit = max(1, min(limit, cfg.MAX_RESULTS))
+    limit = max(1, min(limit, config.MAX_RESULTS))
     offset = max(0, offset)
-    # Normalise brand input at the boundary — "DOT & KEY", "dot-key", "Dot Key" all work
-    if brand:
-        brand = _to_brand_slug(brand)
-
-    cache = get_cache()
-    cache_key = cache.search_key(query, limit, offset, min_price, max_price, brand, category, in_stock_only, sort)
-    cached = cache.get(cache_key)
-    if cached is not None:
-        log.debug("Cache hit: %s", cache_key)
-        return _maybe_strip_images(cached, include_images)
-
-    if adapter is None:
-        return {"error": "Joyory data source not initialized.", "query": query, "results": [], "total_matches": 0, "has_more": False, "count": 0}
+    brand = to_slug(brand) if brand else None
+    category = category.strip().lower() if category else None
 
     try:
-        # Fetch generously so client-side sort/filter has material to work with
-        fetch_limit = min(cfg.MAX_RESULTS, max(limit + offset + 10, 20))
-
-        results = await adapter.search(
+        ranked, more_upstream = await _ranked_results(
+            client,
             query,
-            limit=fetch_limit,
-            min_price=min_price,
-            max_price=max_price,
-            brand=brand,
-            category=category,
+            offset + limit,
+            min_price,
+            max_price,
+            brand,
+            category,
+            in_stock_only,
+            sort,
         )
-
-        if in_stock_only:
-            results = [r for r in results if r.in_stock is True]
-
-        # Score + annotate match quality
-        scored = [(score_relevance(r, query), r) for r in results]
-        for (score, match), product in scored:
-            product.match = match  # type: ignore[assignment]
-
-        # Sort
-        hint_parts = []
-        if sort == "relevance":
-            scored.sort(key=lambda x: x[0][0], reverse=True)
-            results = [r for _, r in scored]
-        elif sort == "price_asc":
-            results = sorted(results, key=lambda r: (r.price is None, r.price or 0))
-        elif sort == "price_desc":
-            results = sorted(results, key=lambda r: (r.price is None, -(r.price or 0)))
-        elif sort == "rating":
-            results = sorted(results, key=lambda r: (r.rating is None, -(r.rating or 0)))
-            # Warn if sort=rating is meaningless because all products have no reviews
-            if all(r.rating is None for r in results):
-                hint_parts.append(
-                    "sort='rating' is uninformative here — no products in these results have reviews yet. "
-                    "Results are in default API order. Call get_reviews on promising products to check quality."
-                )
-        # "newest" — keep API order
-
-        total_matches = len(results)
-        if results and query.strip() and all(r.match == "weak" for r in results):
-            hint_parts.append(
-                f"Results for '{query}' may only be loosely related. "
-                "Try a shorter query, a different keyword, or use category/brand filters."
-            )
-
-        page = results[offset: offset + limit]
-        # Compute has_more from the final total_matches (after potential zeroing above)
-        has_more = (offset + limit) < total_matches
-
-        # Build hint
-        if not page:
-            hint_parts.append(
-                f"No matches for '{query}'"
-                + (f" (brand: {brand})" if brand else "")
-                + (f" (category: {category})" if category else "")
-                + ". Call get_catalog_overview to see valid category slugs and brand names."
-            )
-        elif has_more:
-            hint_parts.append(
-                f"Showing {offset + 1}–{offset + len(page)} of {total_matches} matches. "
-                f"Pass offset={offset + limit} to see more."
-            )
-
-        # Warn about weak matches dominating
-        weak_count = sum(1 for r in page if r.match == "weak")
-        if weak_count > len(page) // 2 and len(page) > 2:
-            hint_parts.append(
-                f"{weak_count}/{len(page)} results are weak matches — they may not be what you asked for. "
-                "Try a more specific query or add a category filter."
-            )
-
-        response = SearchResponse(
-            query=query,
-            total_matches=total_matches,
-            has_more=has_more,
-            count=len(page),
-            offset=offset,
-            results=page,
-            hint=(" | ".join(hint_parts) if hint_parts else None),
-        )
-        out = response.model_dump(exclude_none=True)
-        cache.set(cache_key, out)
-        return _maybe_strip_images(out, include_images)
-
-    except JoyoryNoResultsError:
-        return {
-            "query": query,
-            "results": [],
-            "total_matches": 0,
-            "has_more": False,
-            "count": 0,
-            "hint": f"No products found for '{query}'. Call get_catalog_overview to browse available categories.",
-        }
     except Exception as exc:
-        log.error("search_products error: %s", exc, exc_info=True)
-        return {"error": friendly_message(exc), "query": query, "results": [], "total_matches": 0, "has_more": False, "count": 0}
+        log.error("search_products failed: %s", exc, exc_info=True)
+        return {**_empty(query), "error": friendly_message(exc)}
+
+    page = ranked[offset : offset + limit]
+    has_more = offset + limit < len(ranked) or more_upstream
+    response = SearchResponse(
+        query=query,
+        total_matches=len(ranked),
+        has_more=has_more,
+        count=len(page),
+        offset=offset,
+        results=page,
+        hint=_hint(query, ranked, page, offset, limit, has_more, brand, category, sort),
+    )
+    out = response.model_dump(exclude_none=True)
+    if not include_images:
+        for item in out["results"]:
+            item.pop("image_url", None)
+    return out
 
 
-def _maybe_strip_images(out: dict, include_images: bool) -> dict:
-    if include_images:
-        return out
-    results = out.get("results", [])
-    if not results:
-        return out
-    return {**out, "results": [{k: v for k, v in r.items() if k != "image_url"} for r in results]}
+async def _ranked_results(
+    client: JoyoryClient,
+    query: str,
+    needed: int,
+    min_price: float | None,
+    max_price: float | None,
+    brand: str | None,
+    category: str | None,
+    in_stock_only: bool,
+    sort: SortOption,
+) -> tuple[list[ProductSummary], bool]:
+    """Fetch, filter and rank. Cached per query+filters, so paging reuses one fetch."""
+    key = f"search:{query.lower().strip()}:{min_price}:{max_price}:{brand}:{category}:{in_stock_only}:{sort}"
+    cached = cache.get(key)
+    if cached is not None:
+        ranked, more_upstream, fetched = cached
+        if fetched >= needed or not more_upstream:
+            return ranked, more_upstream
+
+    fetch = min(config.MAX_RESULTS, max(needed + 10, _MIN_FETCH))
+    result = await client.search(
+        query, limit=fetch, min_price=min_price, max_price=max_price, brand=brand, category=category
+    )
+    products = [
+        p
+        for p in result.products
+        if _matches(p, min_price, max_price, brand, category, in_stock_only)
+    ]
+    ranked = _rank(products, query, sort)
+    cache.set(key, (ranked, result.more_available, fetch))
+    return ranked, result.more_available
+
+
+def _matches(
+    p: ProductSummary,
+    min_price: float | None,
+    max_price: float | None,
+    brand: str | None,
+    category: str | None,
+    in_stock_only: bool,
+) -> bool:
+    """Client-side filters. Joyory's API ignores several of these parameters."""
+    if min_price is not None and p.price is not None and p.price < min_price:
+        return False
+    if max_price is not None and p.price is not None and p.price > max_price:
+        return False
+    if brand and not (p.brand and to_slug(p.brand) == brand):
+        return False
+    if in_stock_only and p.in_stock is not True:
+        return False
+    if category:
+        # Category slugs are hierarchical ("skin" > "skin-sun-care" > "skin-sun-care-sunscreen"),
+        # and tags hold every slug the product belongs to.
+        in_category = (
+            category in p.tags
+            or (p.category_slug or "").startswith(category)
+            or category in (p.category or "").lower()
+        )
+        if not in_category:
+            return False
+    return True
+
+
+def _rank(products: list[ProductSummary], query: str, sort: SortOption) -> list[ProductSummary]:
+    scores = {}
+    for p in products:
+        score, label = score_relevance(p, query)
+        p.match = label
+        scores[p.id] = score
+
+    if sort == "price_asc":
+        return sorted(products, key=lambda p: (p.price is None, p.price or 0))
+    if sort == "price_desc":
+        return sorted(products, key=lambda p: (p.price is None, -(p.price or 0)))
+    if sort == "rating":
+        return sorted(products, key=lambda p: (p.rating is None, -(p.rating or 0)))
+    return sorted(products, key=lambda p: scores[p.id], reverse=True)
+
+
+def _hint(
+    query: str,
+    ranked: list[ProductSummary],
+    page: list[ProductSummary],
+    offset: int,
+    limit: int,
+    has_more: bool,
+    brand: str | None,
+    category: str | None,
+    sort: SortOption,
+) -> str | None:
+    """Plain-language guidance for the AI client about what to do next."""
+    hints = []
+    if not page:
+        filters = "".join(
+            [f" (brand: {brand})" if brand else "", f" (category: {category})" if category else ""]
+        )
+        hints.append(
+            f"No matches for '{query}'{filters}. "
+            "Call get_catalog_overview to see valid category and brand slugs."
+        )
+    elif has_more:
+        hints.append(
+            f"Showing {offset + 1}-{offset + len(page)}. Pass offset={offset + limit} to see more."
+        )
+
+    if sort == "rating" and ranked and all(p.rating is None for p in ranked):
+        hints.append(
+            "sort='rating' is uninformative here: none of these products have reviews yet."
+        )
+
+    weak = sum(1 for p in page if p.match == "weak")
+    if query.strip() and len(page) > 2 and weak > len(page) // 2:
+        hints.append(
+            f"{weak}/{len(page)} results are weak matches. "
+            "Try a shorter or more specific query, or add a category filter."
+        )
+    return " | ".join(hints) or None
+
+
+def _empty(query: str) -> dict:
+    return {"query": query, "results": [], "total_matches": 0, "has_more": False, "count": 0}

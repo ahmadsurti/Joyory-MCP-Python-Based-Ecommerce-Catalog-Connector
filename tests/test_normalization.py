@@ -1,30 +1,29 @@
 """Tests for the normalization layer."""
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-
-import pytest
 from joyory_mcp.normalize import (
-    normalize_product,
-    normalize_product_detail,
-    normalize_search_response,
     extract_products_from_response,
     looks_like_product,
+    normalize_product,
+    normalize_product_detail,
 )
 
-
 # ── looks_like_product ────────────────────────────────────────────────────────
+
 
 def test_looks_like_product_minimal():
     assert looks_like_product({"id": "1", "name": "Test", "price": 100})
 
 
 def test_looks_like_product_rich():
-    assert looks_like_product({
-        "id": "123", "name": "Lipstick", "price": 499,
-        "brand": "Lakme", "imageUrl": "http://x.com/img.jpg",
-    })
+    assert looks_like_product(
+        {
+            "id": "123",
+            "name": "Lipstick",
+            "price": 499,
+            "brand": "Lakme",
+            "imageUrl": "http://x.com/img.jpg",
+        }
+    )
 
 
 def test_looks_like_product_too_few_fields():
@@ -37,6 +36,7 @@ def test_looks_like_product_not_a_dict():
 
 
 # ── normalize_product ─────────────────────────────────────────────────────────
+
 
 def test_normalize_product_basic():
     raw = {
@@ -98,7 +98,8 @@ def test_normalize_product_currency_default():
 
 def test_normalize_product_nested_rating():
     raw = {
-        "id": "1", "name": "Serum",
+        "id": "1",
+        "name": "Serum",
         "rating": {"average": 4.2, "count": 88},
     }
     p = normalize_product(raw)
@@ -114,9 +115,11 @@ def test_normalize_product_price_string():
 
 # ── normalize_product_detail ──────────────────────────────────────────────────
 
+
 def test_normalize_detail_ingredients_string():
     raw = {
-        "id": "1", "name": "Serum",
+        "id": "1",
+        "name": "Serum",
         "ingredients": "Water, Vitamin C, Niacinamide, Hyaluronic Acid",
     }
     d = normalize_product_detail(raw)
@@ -126,7 +129,8 @@ def test_normalize_detail_ingredients_string():
 
 def test_normalize_detail_ingredients_list():
     raw = {
-        "id": "1", "name": "Serum",
+        "id": "1",
+        "name": "Serum",
         "ingredients": ["Water", "Vitamin C", "Aloe Vera"],
     }
     d = normalize_product_detail(raw)
@@ -135,7 +139,8 @@ def test_normalize_detail_ingredients_list():
 
 def test_normalize_detail_images_list():
     raw = {
-        "id": "1", "name": "Product",
+        "id": "1",
+        "name": "Product",
         "images": ["https://joyory.com/a.jpg", "https://joyory.com/b.jpg"],
     }
     d = normalize_product_detail(raw)
@@ -144,23 +149,24 @@ def test_normalize_detail_images_list():
 
 def test_normalize_detail_variants():
     raw = {
-        "id": "1", "name": "Lipstick",
+        "id": "1",
+        "name": "Lipstick",
         "variants": [
             {"id": "v1", "name": "Red", "price": 299, "inStock": True},
             {"id": "v2", "name": "Pink", "price": 299, "inStock": False},
         ],
     }
     d = normalize_product_detail(raw)
-    assert len(d.variant_information) == 2
-    assert d.variant_information[0].name == "Red"
-    assert d.variant_information[1].in_stock is False
+    assert len(d.variants) == 2
+    assert d.variants[0].name == "Red"
+    assert d.variants[1].in_stock is False
 
 
 def test_normalize_detail_empty_ingredients():
     raw = {"id": "1", "name": "Product"}
     d = normalize_product_detail(raw)
     assert d.ingredients == []
-    assert d.variant_information == []
+    assert d.variants == []
     assert d.images == []
 
 
@@ -170,30 +176,8 @@ def test_normalize_detail_category_list():
     assert d.category is not None
 
 
-# ── normalize_search_response ─────────────────────────────────────────────────
-
-def test_normalize_search_response():
-    raw_list = [
-        {"id": "1", "name": "A", "price": 100},
-        {"id": "2", "name": "B", "price": 200},
-    ]
-    results = normalize_search_response(raw_list)
-    assert len(results) == 2
-
-
-def test_normalize_search_response_skips_bad():
-    """Malformed items should be skipped, not crash."""
-    raw_list = [
-        {"id": "1", "name": "Good", "price": 100},
-        None,  # bad
-        "string",  # bad
-    ]
-    # Should not raise
-    results = normalize_search_response([r for r in raw_list if r is not None])
-    assert len(results) >= 1
-
-
 # ── extract_products_from_response ────────────────────────────────────────────
+
 
 def test_extract_from_products_key():
     data = {

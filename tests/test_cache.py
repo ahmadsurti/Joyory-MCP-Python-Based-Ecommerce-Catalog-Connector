@@ -1,11 +1,7 @@
 """Tests for the TTL cache."""
 
-import sys
 import time
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-import pytest
 from joyory_mcp.cache import TTLCache
 
 
@@ -61,25 +57,6 @@ def test_cache_size():
     assert cache.size() == 1
 
 
-def test_search_key_format():
-    key = TTLCache.search_key("lipstick", 10, 800.0, "lakme")
-    assert "lipstick" in key
-    assert "10" in key
-    assert "800" in key
-    assert "lakme" in key
-
-
-def test_search_key_case_insensitive():
-    k1 = TTLCache.search_key("Lipstick", 10, None, None)
-    k2 = TTLCache.search_key("lipstick", 10, None, None)
-    assert k1 == k2
-
-
-def test_detail_key_format():
-    key = TTLCache.detail_key("prod_123")
-    assert "prod_123" in key
-
-
 def test_cache_stores_none_value_correctly():
     """None should be cacheable."""
     cache = TTLCache(ttl_seconds=60)
@@ -88,3 +65,14 @@ def test_cache_stores_none_value_correctly():
     result = cache.get("key")
     assert result is not None
     assert result["name"] == "Product"
+
+
+def test_cache_evicts_least_recently_used():
+    cache = TTLCache(ttl_seconds=60, max_entries=2)
+    cache.set("a", 1)
+    cache.set("b", 2)
+    cache.get("a")  # "a" is now most recently used
+    cache.set("c", 3)
+    assert cache.get("b") is None
+    assert cache.get("a") == 1
+    assert cache.get("c") == 3

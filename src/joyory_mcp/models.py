@@ -94,5 +94,4 @@ class SearchResponse(BaseModel):
     count: int  # items in this page
     offset: int = 0
     results: list[ProductSummary]
-    source: str = "joyory"
     hint: str | None = None  # e.g. "no matches; try category skin-moisturizer"

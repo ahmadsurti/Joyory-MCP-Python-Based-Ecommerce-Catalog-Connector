@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-orange)
-![Tests](https://img.shields.io/badge/tests-93%20passing-success)
+![Tests](https://img.shields.io/badge/tests-92%20passing-success)
 ![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 
 A read-only [Model Context Protocol](https://modelcontextprotocol.io) server that lets AI assistants
@@ -48,7 +48,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
 
 pip install -e ".[dev]"
-python -m pytest          # 93 tests, no network needed
+python -m pytest          # 92 tests, no network needed
 python server.py          # serves MCP on http://127.0.0.1:8000/mcp
 ```
 

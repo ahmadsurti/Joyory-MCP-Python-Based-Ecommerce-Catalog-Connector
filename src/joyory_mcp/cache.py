@@ -36,15 +36,8 @@ class TTLCache:
         while len(self._store) > self._max:
             self._store.popitem(last=False)  # evict least recently used
 
-    def delete(self, key: str) -> None:
-        self._store.pop(key, None)
-
     def clear(self) -> None:
         self._store.clear()
-
-    def size(self) -> int:
-        now = time.monotonic()
-        return sum(1 for _, expires_at in self._store.values() if expires_at > now)
 
 
 cache = TTLCache(ttl_seconds=config.CACHE_TTL_SECONDS)

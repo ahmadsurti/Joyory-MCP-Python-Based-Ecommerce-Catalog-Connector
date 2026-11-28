@@ -215,3 +215,17 @@ def test_extract_empty():
     assert extract_products_from_response({}) == []
     assert extract_products_from_response([]) == []
     assert extract_products_from_response("string") == []
+
+
+def test_shade_names_containing_unit_letters_stay_shades():
+    """Regression: substring matching treated "Rouge Glow" as a size because it contains "g"."""
+    raw = {
+        "_id": "p1",
+        "name": "Lipstick",
+        "price": 299,
+        "variants": [{"shadeName": "Rouge Glow", "sku": "1"}, {"shadeName": "50 ml", "sku": "2"}],
+    }
+    d = normalize_product_detail(raw)
+    assert d.variants[0].shade == "Rouge Glow" and d.variants[0].size is None
+    assert d.variants[1].size == "50 ml" and d.variants[1].shade is None
+    assert d.size is None  # first variant is a shade, not a size

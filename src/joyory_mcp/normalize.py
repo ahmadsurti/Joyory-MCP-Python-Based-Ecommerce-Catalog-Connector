@@ -44,12 +44,8 @@ def _to_float(v: Any) -> float | None:
 
 
 def _to_int(v: Any) -> int | None:
-    if v is None:
-        return None
-    try:
-        return int(str(v).replace(",", "").strip())
-    except (ValueError, TypeError):
-        return None
+    f = _to_float(v)
+    return int(f) if f is not None else None
 
 
 def _to_bool_stock(v: Any) -> bool | None:
@@ -262,20 +258,27 @@ def _extract_category(raw: dict) -> tuple[str | None, str | None]:
     return None, None
 
 
+# A number followed by a unit: "50 ml", "8g", "1 l". Needs the digit so shade names
+# that merely contain a letter like "g" ("Rouge Glow") are not mistaken for sizes.
+_SIZE_RE = re.compile(r"\d\s*(ml|g|gm|kg|oz|l)\b", re.IGNORECASE)
+
+
+def _is_size(text: str | None) -> bool:
+    return bool(text and _SIZE_RE.search(str(text)))
+
+
 def _extract_size(raw: dict) -> str | None:
-    # "l" alone would match inside "ml"; check for " l" or "l " to require a word boundary
-    _UNITS = ("ml", "g", "gm", "oz", "kg", " l", "l ")
     variants = raw.get("variants")
     if isinstance(variants, list) and variants:
         v = variants[0]
         if isinstance(v, dict):
             shade = v.get("shadeName") or v.get("variantSize")
-            if shade and any(u in str(shade).lower() for u in _UNITS):
+            if _is_size(shade):
                 return str(shade)
     shade_opts = raw.get("shadeOptions")
     if isinstance(shade_opts, list) and shade_opts:
         name = shade_opts[0].get("name", "") if isinstance(shade_opts[0], dict) else ""
-        if name and any(u in name.lower() for u in _UNITS):
+        if _is_size(name):
             return name
     return None
 
@@ -667,7 +670,6 @@ def normalize_product_detail(raw: dict) -> ProductDetail:
             images = [single]
 
     # Variants
-    _SIZE_UNITS = ("ml", "g", "oz")
     variants: list[VariantInfo] = []
     for v in (
         raw.get("variants") or raw.get("variations") or raw.get("options") or raw.get("skus") or []
@@ -699,9 +701,8 @@ def normalize_product_detail(raw: dict) -> ProductDetail:
             VariantInfo(
                 id=str(v.get("sku") or v.get("id") or ""),
                 name=shade or v_size,
-                size=v_size
-                or (shade if shade and any(u in shade.lower() for u in _SIZE_UNITS) else None),
-                shade=shade if shade and not any(u in shade.lower() for u in _SIZE_UNITS) else None,
+                size=v_size or (shade if _is_size(shade) else None),
+                shade=shade if shade and not _is_size(shade) else None,
                 hex_color=hex_color if hex_color and hex_color != "#" else None,
                 price=_to_float(
                     _first(v.get("discountedPrice"), v.get("price"), v.get("displayPrice"))

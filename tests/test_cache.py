@@ -32,13 +32,6 @@ def test_cache_overwrite():
     assert cache.get("key") == "second"
 
 
-def test_cache_delete():
-    cache = TTLCache(ttl_seconds=60)
-    cache.set("key", "value")
-    cache.delete("key")
-    assert cache.get("key") is None
-
-
 def test_cache_clear():
     cache = TTLCache(ttl_seconds=60)
     cache.set("a", 1)
@@ -46,15 +39,6 @@ def test_cache_clear():
     cache.clear()
     assert cache.get("a") is None
     assert cache.get("b") is None
-
-
-def test_cache_size():
-    cache = TTLCache(ttl_seconds=60)
-    cache.set("x", 1)
-    cache.set("y", 2)
-    assert cache.size() == 2
-    cache.delete("x")
-    assert cache.size() == 1
 
 
 def test_cache_stores_none_value_correctly():

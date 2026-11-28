@@ -1,244 +1,176 @@
-# Joyory-MCP-Python-Based-Ecommerce-Catalog-Connector
+# Joyory MCP: an AI shopping connector for an Indian beauty store
 
-![Python Version](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python)
-![Protocol](https://img.shields.io/badge/MCP-2.x%20Streamable%20HTTP-orange)
-![Validation](https://img.shields.io/badge/Validation-Pydantic%20V2-brightgreen)
-![Client](https://img.shields.io/badge/HTTP%20Client-HTTPX-blueviolet)
-![Testing](https://img.shields.io/badge/Tests-69%20Passed-success)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python)
+![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-orange)
+![Tests](https://img.shields.io/badge/tests-93%20passing-success)
 ![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 
-A high-performance, read-only Model Context Protocol (MCP) server that connects frontier conversational AI clients—including Anthropic Claude and OpenAI ChatGPT—directly to Joyory's live beauty, personal care, and wellness catalog.
+A read-only [Model Context Protocol](https://modelcontextprotocol.io) server that lets AI assistants
+such as Claude and ChatGPT browse the live catalog of [Joyory](https://joyory.com), an Indian beauty
+and wellness store. The assistant can search products, read full ingredient lists, compare shades,
+check reviews, find cheaper alternatives and apply active coupon codes, all from real data with
+nothing invented.
 
-Built on the MCP 2.x Streamable HTTP specification, this connector allows AI assistants to execute parametric product searches, extract complete INCI ingredient formulas, inspect cosmetic shade variants, identify active store promotions (BOGOs), and recommend cheaper alternatives in real time without human data fabrication.
+> Built in about 4 hours for a hackathon, then cleaned up afterwards. Joyory has no public API;
+> the connector uses the JSON API that Joyory's own website calls, which was found by recording the
+> site's network traffic (see [How it was built](#how-it-was-built)).
 
-> **Full Documentation Package:** Detailed engineering, business, and architecture documents are available in the [`docs/`](docs/INDEX.md) directory.
+**Example conversation**
 
----
-
-## Features
-
-| Module / Tool | Implementation File | What it does |
-|---|---|---|
-| **`search_products`** | [`src/joyory_mcp/tools/search.py`](src/joyory_mcp/tools/search.py) | Parametric keyword catalog search with price bounding (INR), brand and category slug filtering, live in-stock verification, relevance scoring, and offset pagination. |
-| **`get_product_details`** | [`src/joyory_mcp/tools/details.py`](src/joyory_mcp/tools/details.py) | Concurrent batch lookup for 1–5 products, extracting full INCI ingredients, usage directions, dermatological attributes (SPF, fragrance-free), and variant shade/size inventories. |
-| **`get_catalog_overview`** | [`src/joyory_mcp/tools/catalog.py`](src/joyory_mcp/tools/catalog.py) | Retrieves Joyory's complete, non-sampled category taxonomy tree and all active brand directories with live product counts. |
-| **`get_reviews`** | [`src/joyory_mcp/tools/reviews.py`](src/joyory_mcp/tools/reviews.py) | Fetches authentic customer reviews, star ratings, and verified buyer commentary for product qualification. |
-| **`get_similar_products`** | [`src/joyory_mcp/tools/similar.py`](src/joyory_mcp/tools/similar.py) | Algorithmic "dupe" discovery locating comparable or cheaper in-stock alternatives within the same product category. |
-| **`get_offers`** | [`src/joyory_mcp/tools/offers.py`](src/joyory_mcp/tools/offers.py) | Ingests active merchandising campaigns, price-capped collections, and promotional discount codes (e.g. Aqualogica BOGO `GLOW`). |
-| **`TTLCache`** | [`src/joyory_mcp/cache.py`](src/joyory_mcp/cache.py) | Thread-safe in-memory caching engine with a 10-minute (600s) TTL, eliminating redundant upstream network traffic. |
-| **`ApiJoyoryDataSource`** | [`src/joyory_mcp/adapters/api.py`](src/joyory_mcp/adapters/api.py) | Resilient asynchronous REST adapter with automatic retries, exponential backoff, and domain error sanitization. |
-| **`JoyoryApiDiscoverer`** | [`src/joyory_mcp/discovery/discover.py`](src/joyory_mcp/discovery/discover.py) | Playwright-based network interception engine capable of dynamically reverse-engineering undocumented e-commerce APIs. |
+> *"I have oily, acne-prone skin. Find two fragrance-free sunscreens under ₹500 and show me pictures."*
+>
+> *"Compare their full ingredient lists."*
+>
+> *"Is there a Buy 1 Get 1 offer on either brand right now?"*
 
 ---
 
-## Prerequisites
+## Tools
 
-* **Python:** Version 3.10, 3.11, 3.12, or 3.13 installed.
-* **Package Manager:** `pip` installed.
-* **Network Access:** Outbound HTTPS access to `beauty.joyory.com`, `joyory.com`, and `res.cloudinary.com`.
+| Tool | What it does |
+|---|---|
+| `search_products` | Keyword search with price, brand, category and stock filters, relevance ranking, sorting and paging. |
+| `get_product_details` | Full details for 1-5 products: ingredients (INCI), how to use, skin types, SPF, fragrance-free, shades and sizes. |
+| `get_catalog_overview` | Every category and brand, with the slugs that `search_products` filters expect. |
+| `get_reviews` | Customer reviews and average rating for a product. |
+| `get_similar_products` | Alternatives in the same category, optionally only cheaper or only in-stock ones. |
+| `get_offers` | Active promotions (BOGO, % off, price-capped collections) with coupon codes and expiry. |
 
-Verify your local Python installation:
-```bash
-python --version
-pip --version
-```
+## Quick start
 
----
+Requires Python 3.11 or newer.
 
-## Setup from Scratch
-
-### 1. Clone the Repository
 ```bash
 git clone https://github.com/ahmadsurti/Joyory-MCP-Python-Based-Ecommerce-Catalog-Connector.git
 cd Joyory-MCP-Python-Based-Ecommerce-Catalog-Connector
-```
 
-### 2. Create and Activate a Virtual Environment
-```bash
-# Windows (PowerShell):
 python -m venv .venv
-.venv\Scripts\Activate.ps1
+# Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
 
-# Linux / macOS:
-python3 -m venv .venv
-source .venv/bin/activate
+pip install -e ".[dev]"
+python -m pytest          # 93 tests, no network needed
+python server.py          # serves MCP on http://127.0.0.1:8000/mcp
 ```
 
-### 3. Install Dependencies in Development Mode
-```bash
-pip install -e .
-```
-
-### 4. Run the Automated Test Suite
-Verify that all 69 unit, cache, normalization, and tool tests pass cleanly:
-```bash
-python -m pytest
-```
-
----
-
-## Configuration / Environment Variables
-
-The application operates with sensible production defaults out-of-the-box, but can be customized via a `.env` file in the project root:
+Try it in a terminal without any AI client:
 
 ```bash
-cp .env.example .env
+python scripts/demo.py --query "vitamin c serum"
 ```
 
-Expected `.env` structure:
-```env
-# Canonical web storefront
-JOYORY_BASE_URL=https://joyory.com
+Or explore the tools in a browser with the official MCP Inspector, connecting to
+`http://127.0.0.1:8000/mcp`:
 
-# HTTP Client Timeout (seconds)
-JOYORY_TIMEOUT_SECONDS=20
-
-# In-Memory Cache Validity (seconds)
-JOYORY_CACHE_TTL_SECONDS=600
-
-# Upper bound on search ingestion
-JOYORY_MAX_RESULTS=100
-
-# Server Binding
-MCP_HOST=127.0.0.1
-MCP_PORT=8000
-```
-> **Security Note:** The `.env` file is explicitly ignored in `.gitignore` and must never be committed to version control.
-
----
-
-## How to Use
-
-### 1. Start the Server Locally
 ```bash
-python server.py
-```
-Upon launch, the server pre-warms the catalog tree and active promotions cache, then starts the Streamable HTTP transport:
-```
-[INFO] Joyory MCP on http://127.0.0.1:8000/mcp
+npx -y @modelcontextprotocol/inspector
 ```
 
-### 2. Connect an AI Client (Claude Desktop Example)
-Add the server definition to your `claude_desktop_config.json`:
+### Connect it to Claude
 
-```json
-{
-  "mcpServers": {
-    "joyory": {
-      "command": "python",
-      "args": ["-m", "joyory_mcp.server"],
-      "cwd": "C:\\path\\to\\Joyory-MCP-Python-Based-Ecommerce-Catalog-Connector"
-    }
-  }
-}
-```
+Deploy it (see [Deployment](#deployment)), then in Claude go to **Settings → Connectors → Add custom
+connector** and enter `https://<your-deployment>/mcp`. No authentication is needed: the server is
+read-only and only exposes public catalog data.
 
-### 3. Perform Conversational Shopping
-In Claude or ChatGPT, execute natural-language queries:
-* *"I have combination, acne-prone skin. Recommend two fragrance-free sunscreens from The Derma Co under ₹500 with pictures and links."*
-* *"Compare the full INCI ingredients and active percentages of those two products."*
-* *"Are there any Buy 1 Get 1 Free offers active right now, and what coupon code do I need?"*
-* *"Find me a cheaper in-stock alternative for the top sunscreen you showed."*
-
----
-
-## Project Structure
+## How it works
 
 ```
-Joyory-MCP-Python-Based-Ecommerce-Catalog-Connector/
-├── .env.example              # Template environment configuration
-├── .gitignore                # Git exclusion rules (caches, virtual environments)
-├── LICENSE                   # Apache License 2.0
-├── NOTICE                    # Project attribution notice
-├── README.md                 # Master repository documentation
-├── pitch.html                # Interactive marketing & slide presentation
-├── pyproject.toml            # Build metadata, packaging, and test dependencies
-├── server.py                 # Root application entrypoint
-├── config/
-│   └── joyory_source.json    # Reverse-engineered API endpoint signatures
-├── docs/                     # Comprehensive 22-document engineering & product package
-│   ├── INDEX.md              # Master documentation index & glossary
-│   ├── BRD.md                # Business Requirements Document
-│   ├── PRD.md                # Product Requirements Document
-│   ├── SRS.md                # Software Requirements Specification
-│   ├── SYSTEM_ARCHITECTURE.md# C4 Architecture & Sequence Diagrams
-│   ├── TECHNICAL_DESIGN.md   # Implementation design & Pydantic models
-│   ├── MCP_SPECIFICATION.md  # Formal JSON-RPC tool contracts
-│   ├── DEMO_GUIDE.md         # Live judge presentation script
-│   └── TESTING.md            # Test case specifications & results
-├── scripts/
-│   ├── demo.py               # Interactive CLI tool demonstration script
-│   ├── discover_joyory.py    # Automated API discovery trigger script
-│   └── test_joyory_source.py # Live network smoke verification suite
-├── src/
-│   └── joyory_mcp/           # Core application package
-│       ├── config.py         # 12-factor configuration & host resolution
-│       ├── server.py         # MCPServer initialization & tool registration
-│       ├── models.py         # Pydantic V2 data contracts (ProductSummary, ProductDetail)
-│       ├── normalize.py      # Normalization, HTML stripping, relevance scoring
-│       ├── cache.py          # In-memory thread-safe TTLCache singleton
-│       ├── errors.py         # Typed domain exceptions & sanitized error messages
-│       ├── adapters/         # Data ingestion adapters (REST API & Playwright)
-│       ├── discovery/        # Network interception & heuristic scoring engine
-│       └── tools/            # Discrete MCP tool business logic
-└── tests/                    # Hermetic Pytest test suite (69 tests)
+AI client ──MCP──▶ server.py ──▶ tools/*.py ──▶ client.py ──HTTPS──▶ beauty.joyory.com
+ (Claude)        registers the   business logic:  the only module     (Joyory's own
+                 6 tools         filter, rank,    that does HTTP:      backend API)
+                                 shape responses  retries, errors
+                                        │
+                                        ├── normalize.py: messy Joyory JSON → clean Pydantic models
+                                        └── cache.py: 10-minute in-memory cache
 ```
 
----
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design decisions and how to add a tool.
 
-## Configuration Reference
+## Project layout
 
-| Variable | Default | Description |
+```
+api/index.py              Vercel serverless entry point (path recovery + lifespan workaround)
+server.py                 `python server.py` launcher for local runs
+src/joyory_mcp/
+├── server.py             MCP app: tool registration, AI instructions, /health, landing page
+├── client.py             JoyoryClient: every HTTP call to Joyory (endpoints, retries, errors)
+├── tools/                One file per MCP tool (pure logic; takes a client, returns a dict)
+├── normalize.py          Raw Joyory JSON → models; ingredient and fragrance analysis
+├── models.py             Pydantic response models
+├── cache.py              TTL + LRU in-memory cache
+├── errors.py             Domain errors with safe, user-facing messages
+├── config.py             Settings from environment variables
+└── discovery/            Playwright-based API discovery (optional, dev-only)
+scripts/
+├── demo.py               Live terminal demo
+└── discover_joyory.py    Re-run API discovery
+tests/                    pytest suite, fully offline (HTTP is mocked)
+artifacts/discovery/      Recorded discovery output (the endpoints this connector uses)
+docs/                     Architecture guide + the original hackathon documents
+```
+
+## Configuration
+
+Every setting is optional. Copy `.env.example` to `.env` to override.
+
+| Variable | Default | Purpose |
 |---|---|---|
-| `JOYORY_BASE_URL` | `https://joyory.com` | Base storefront URL used for generating canonical product links. |
-| `JOYORY_TIMEOUT_SECONDS` | `20.0` | Maximum network timeout for upstream HTTP calls. |
-| `JOYORY_CACHE_TTL_SECONDS`| `600` | In-memory cache time-to-live in seconds (10 minutes). |
-| `JOYORY_MAX_RESULTS` | `100` | Maximum products retrieved per query to bound memory consumption. |
-| `MCP_HOST` | `127.0.0.1` | Host interface. Automatically binds to `0.0.0.0` when `PORT` or `RENDER` is set. |
-| `MCP_PORT` | `8000` | HTTP port for Streamable HTTP transport. Overridden by cloud `PORT` env var. |
-
----
+| `JOYORY_STOREFRONT_URL` | `https://joyory.com` | Used to build product page links |
+| `JOYORY_API_BASE_URL` | `https://beauty.joyory.com` | Joyory's backend JSON API |
+| `JOYORY_TIMEOUT_SECONDS` | `20` | Upstream request timeout |
+| `JOYORY_CACHE_TTL_SECONDS` | `600` | How long responses are cached |
+| `JOYORY_MAX_RESULTS` | `100` | Max products fetched per search |
+| `MCP_HOST` / `MCP_PORT` | `127.0.0.1` / `8000` | Local bind address (`PORT` on cloud hosts wins) |
 
 ## Deployment
 
-The connector is configured for cloud deployment to **Render** Web Services:
+**Vercel** (configured): import the repo in Vercel and deploy. `vercel.json` routes `/mcp`,
+`/health` and `/` to `api/index.py`, and `requirements.txt` lists the runtime dependencies. Each request
+is handled statelessly, as serverless requires.
 
-* **Platform:** Render Web Service (Python 3)
-* **Build Command:** `pip install -e .`
-* **Start Command:** `python server.py`
-* **Health Check Path:** `/mcp`
+**Any container host** (Render, Railway, Fly): use the start command `python server.py`. The
+server binds to `0.0.0.0:$PORT` automatically when `PORT` is set. Use `/health` as the health check path.
 
-The service automatically detects cloud container environments. In `src/joyory_mcp/config.py`, when Render injects the dynamic `PORT` environment variable, `MCP_HOST` binds to `0.0.0.0:${PORT}` automatically, requiring zero manual configuration.
+## Development
 
----
+```bash
+python -m pytest            # run tests
+ruff check . && ruff format . # lint + format
+```
 
-## Troubleshooting
+Tests never hit the network: tools are tested against a fake client (`tests/conftest.py`), and
+`JoyoryClient` is tested against `httpx.MockTransport` (`tests/test_client.py`).
 
-| Problem | Root Cause | Solution |
-|---|---|---|
-| `[Errno 11002] getaddrinfo failed` | Local workstation DNS resolution timeout (`WSATRY_AGAIN`). | Verify internet connectivity or configure system DNS to `1.1.1.1` / `8.8.8.8`. |
-| Port `8000` already in use | Previous instance of `server.py` running in background. | Terminate previous Python PID: `Stop-Process -Name python` or set `MCP_PORT=8001`. |
-| Zero products for brand query | Special characters or spaces in brand name. | Brand normalizer resolves strings like `Dr Sheth's` to `dr-sheth-s`. Validate slug via `get_catalog_overview()`. |
-| Product shows `rating=null` | Catalog item is newly added with zero customer reviews. | Normal e-commerce state; `rating=null` indicates an unreviewed item, not a low rating. |
+## Limitations
 
----
+- **Unofficial API.** Joyory can change or block its internal API at any time; the connector would
+  then return friendly errors until `client.py` is updated.
+- **Keyword search only.** Joyory's search is keyword-based, so the AI is told to use words likely
+  to appear in product names.
+- **No cart or checkout.** Joyory's cart is client-side and needs login, so the connector returns
+  product page links instead.
+- **Joyory ignores some filters.** Price, brand and category filters are applied again on our side
+  to make sure the results are right.
 
-## What I Learned from Building This
+## How it was built
 
-Building this connector provided several deep software engineering insights into agentic commerce, protocol design, and reverse-engineering real-world web applications:
+1. **Discovery before code.** Instead of scraping HTML, a Playwright script
+   ([`scripts/discover_joyory.py`](scripts/discover_joyory.py)) browsed the store, recorded every
+   JSON response, and scored which endpoints looked like product search, details, reviews and
+   offers. The result is saved in [`artifacts/discovery/`](artifacts/discovery/).
+2. **Normalize at the boundary.** Joyory's data is messy: prices stored as strings, HTML in
+   descriptions, sizes hidden in shade names, ingredient lists that are sometimes just marketing
+   copy. `normalize.py` turns all of this into strict Pydantic models. It also works out whether
+   an ingredient list is complete before claiming a product is fragrance-free.
+3. **Don't trust the upstream API.** The API ignores some filters and returns loose keyword
+   matches, so results are filtered and relevance-ranked on our side, and every result is labelled
+   `exact`, `partial` or `weak` so the AI knows how confident to be.
+4. **Guide the AI.** The server tells the model how to behave: check offers before
+   recommending, treat "no rating" as "new product", and never claim something is out of stock
+   without checking.
 
-1. **Protocol Over Proprietary UIs:** Moving away from heavy, custom web chat widgets to an open standard (MCP 2.x) demonstrated that meeting users inside their primary AI client (Claude/ChatGPT) provides a superior user experience with zero frontend maintenance costs.
-2. **"Discovery Before Code":** E-commerce platforms rarely publish public developer APIs. Instead of attempting brittle HTML DOM scraping, writing a Playwright-based network interceptor (`discover.py`) allowed us to uncover Joyory's underlying JSON microservices (`beauty.joyory.com`), reducing codebase size and latency by an order of magnitude.
-3. **Defensive Normalization at the Boundary:** Real-world e-commerce data is chaotic: numbers stored as strings, unescaped HTML description tags, missing category keys, and inconsistent punctuation (`DOT & KEY` vs `dot-key`). Enforcing strict Pydantic V2 schemas at the ingestion boundary ensured that downstream AI reasoning never crashed on malformed payloads.
-4. **Intentional Minimalism (The "Ponytail" Approach):** Pruning unnecessary dependencies (`beautifulsoup4`, `lxml`) and implementing a clean in-memory thread-safe `TTLCache` avoided the operational overhead of external Redis infrastructure while maintaining sub-5ms cached response times.
-5. **Client-Side Bounding Over Blind Trust:** We discovered that upstream search APIs frequently ignore parameter bounds like `minPrice` or return broad keyword OR matches. Applying client-side bounding and TF-IDF relevance scoring in Python proved essential for delivering 100% accurate results.
-
-> **Biggest Takeaway:** In conversational commerce, the bottleneck is rarely the intelligence of the LLM—it is the quality, structure, and latency of the context provided to it. A fast, deterministic MCP server that sanitizes data, resolves pricing, and injects verified promotions transforms an AI from a generic chatbot into an authoritative shopping advisor.
-
----
+The original hackathon documents (BRD, PRD, SRS, architecture, test plans and pitch deck) are kept in
+[`docs/hackathon/`](docs/hackathon/INDEX.md).
 
 ## License
 
-This project is licensed under the **Apache License 2.0**. See the [`LICENSE`](LICENSE) file for details.
-
-
+[Apache 2.0](LICENSE)

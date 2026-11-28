@@ -1,3 +1,8 @@
+> **Archived hackathon submission.** These documents and [`pitch.html`](pitch.html) are kept exactly as
+> they were submitted, as a record of the hackathon work. Some code details have since changed
+> (adapters were removed, tool shapes were tidied up). For the current code, see the
+> [README](../../README.md) and [ARCHITECTURE.md](../ARCHITECTURE.md).
+
 # Joyory MCP — Master Documentation Index
 ## Complete Software Engineering & Product Documentation Package
 **Project Status:** Certified Working Prototype (v2.0.0)  

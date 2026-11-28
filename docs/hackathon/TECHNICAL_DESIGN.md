@@ -77,6 +77,7 @@ class ProductSummary(BaseModel):
     match: str | None = None  # "exact" | "high" | "partial" | "weak"
     tags: list[str] = Field(default_factory=list)
 
+
 class Variant(BaseModel):
     id: str
     sku: str | None = None
@@ -88,6 +89,7 @@ class Variant(BaseModel):
     in_stock: bool = True
     images: list[str] = Field(default_factory=list)
     size: str | None = None
+
 
 class ProductDetail(ProductSummary):
     short_description: str | None = None
